@@ -13,11 +13,38 @@ import subprocess
 import unittest
 
 from phone_tools import __version__
-from phone_tools.unlock import build_parser
+from phone_tools.unlock import VERIFY_SCRIPT, build_parser
 from test.harness import ROOT, PhoneStateCase
 
 PIN = "918273"
 WRONG = "000111"
+
+
+class VerifyScriptTests(unittest.TestCase):
+    """The poll loop runs on the phone, so its shape is part of the product."""
+
+    def test_the_cheap_policy_dump_is_asked_first(self) -> None:
+        # `dumpsys window policy` is about 3 KB here and carries the
+        # KeyguardServiceDelegate block; the SystemUI service dump is 2.4 MB.
+        # Asking the big one first cost ten multi-megabyte dumps per unlock.
+        policy_at = VERIFY_SCRIPT.index("dumpsys window policy")
+        systemui_at = VERIFY_SCRIPT.index(
+            "dumpsys activity service com.android.systemui"
+        )
+        self.assertLess(policy_at, systemui_at)
+
+    def test_the_systemui_fallback_reads_a_bounded_prefix(self) -> None:
+        # Polling the whole dump ten times took adbd down on this phone (`adb:
+        # device offline`, and a new adbd pid afterwards), so the fallback may
+        # not be a full read. The markers sit in the first tens of kilobytes.
+        lines = VERIFY_SCRIPT.splitlines()
+        dumps = [
+            index
+            for index, line in enumerate(lines)
+            if "dumpsys activity service com.android.systemui" in line
+        ]
+        self.assertEqual(len(dumps), 1)
+        self.assertIn("head -c", " ".join(lines[dumps[0] + 1 : dumps[0] + 3]))
 
 
 class UnlockFlowTests(PhoneStateCase):

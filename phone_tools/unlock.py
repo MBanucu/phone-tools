@@ -51,22 +51,27 @@ class Outcome:
 PIN_SCRIPT = 'IFS= read -r p\ninput text "$p"\n'
 
 # Runs on the phone so a slow keyguard dismissal costs no host sleeps. A dump
-# without the marker is not a dismissal: unknown stays locked. The SystemUI
-# service dump has mIsKeyguardShowing on the phone; some images (the API 35
-# AVD) only print the WindowManager KeyguardServiceDelegate block, so that is
-# the second source. The dump goes straight into grep. Round-tripping it
-# through a shell variable and `printf` execs /system/bin/printf with the whole
-# dump as one argument, which fails with "Argument list too long" on this phone
-# (the SystemUI dump is several megabytes); grep -q also stops reading at the
-# first match.
+# without the marker is not a dismissal: unknown stays locked. The policy dump
+# is asked first because it is tiny (about 3 KB here against 2.4 MB for the
+# SystemUI service dump) and carries the WindowManager
+# KeyguardServiceDelegate block; the SystemUI dump, whose mIsKeyguardShowing
+# some images (the API 35 AVD) do not print at all, is the fallback. Polling
+# the big dump ten times took adbd down on this phone (`adb: device offline`,
+# a new adbd pid afterwards), so the fallback reads a bounded prefix with
+# `head -c`: the markers sit in the first tens of kilobytes, and a poll loop
+# must not stream megabytes. The dump goes straight into grep. Round-tripping
+# it through a shell variable and `printf` execs /system/bin/printf with the
+# whole dump as one argument, which fails with "Argument list too long" on
+# this phone; grep -q also stops reading at the first match.
 VERIFY_SCRIPT = r"""
 dismissed() {
-  dumpsys activity service com.android.systemui 2>/dev/null |
-    grep -Eq 'mIsKeyguardShowing[[:space:]]*[:=][[:space:]]*false' && return 0
   dumpsys window policy 2>/dev/null |
     awk '/^[[:space:]]*KeyguardServiceDelegate[[:space:]]*$/ { found=1; next }
          found && /^[[:space:]]*showing[[:space:]]*=/ { print; exit }' |
-    grep -Eq 'showing[[:space:]]*=[[:space:]]*false'
+    grep -Eq 'showing[[:space:]]*=[[:space:]]*false' && return 0
+  dumpsys activity service com.android.systemui 2>/dev/null |
+    head -c 262144 |
+    grep -Eq 'mIsKeyguardShowing[[:space:]]*[:=][[:space:]]*false'
 }
 for i in 1 2 3 4 5 6 7 8 9 10; do
   if dismissed; then
