@@ -38,7 +38,9 @@ test can drive a state change without a phone:
     bouncer_delayed      digits typed before the bouncer is up are lost:
                          only a script that polls mBouncerVisible first is
                          accepted, which is how the phone behaves
-transport_restart_after_pin
+    pin_transport_fails  the PIN entry exits 1 after the digits landed, the
+                         way adbd restarting under the entry looks
+    transport_restart_after_pin
                          the transport drops when the PIN is entered and only
                          a later `adb connect` brings it back, the way this
                          phone restarts adbd mid-unlock
@@ -382,6 +384,10 @@ def main(argv: list[str]) -> int:
                 # The bouncer was not up yet: the digits land nowhere.
                 return 0
             enter_pin(root)
+            if (root / "pin_transport_fails").exists():
+                # The digits landed, then the transport went away under them.
+                (root / "tcp_offline").touch()
+                die("device offline", 1)
             return 0
         if "__phone_tools:" in script:
             # The product's state script: every dump in one call, announced by

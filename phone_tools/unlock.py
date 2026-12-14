@@ -14,6 +14,8 @@ import argparse
 import json
 import os
 import sys
+import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from . import __version__
@@ -32,6 +34,10 @@ from .wake import run_wake
 
 DEFAULT_ATTEMPTS = 2
 MAX_ATTEMPTS = 5
+# How long a transport that restarted under the entry is given to answer
+# again. This phone's adbd needs about a second; an attempt spent waiting is
+# cheaper than a second PIN typed for an unlock that already landed.
+TRANSPORT_RECOVERY = 1.5
 
 
 @dataclass(frozen=True)
@@ -183,9 +189,20 @@ def _dismiss_keyguard(adb: Adb, serial: str) -> None:
     adb.shell(serial, "wm", "dismiss-keyguard")
 
 
-def _enter_pin(adb: Adb, serial: str, pin: str) -> None:
-    """Type the PIN once without putting it in any argv."""
-    adb.shell_script(serial, PIN_SCRIPT, stdin=f"{pin}\n")
+def _enter_pin(adb: Adb, serial: str, pin: str) -> bool:
+    """Type the PIN once without putting it in any argv.
+
+    Returns False when the transport went away during the entry. This phone
+    restarts adbd under an unlock, and the typing usually lands before it
+    does, so the state read afterwards is the verdict and the loop can spend
+    another attempt. A device that is really gone still ends as exit 3: the
+    caller raises when the read stays empty even after re-attaching.
+    """
+    try:
+        adb.shell_script(serial, PIN_SCRIPT, stdin=f"{pin}\n")
+        return True
+    except AdbError:
+        return False
 
 
 def _wait_for_keyguard(adb: Adb, serial: str) -> None:
@@ -201,20 +218,32 @@ def _wait_for_keyguard(adb: Adb, serial: str) -> None:
         pass
 
 
-def _read_after_entry(adb: Adb, device: Device) -> dict[str, object]:
-    """Read the state, re-attaching once if the transport restarted.
+def _looks_dead(state: Mapping[str, object]) -> bool:
+    """True when a read carries the signature of a transport that went away.
 
-    `collect` answers `unknown` for every field it could not read, so a
-    transport that went away looks like a phone with nothing to say. A read
-    where both the screen and the bouncer are missing is that signature: ask
-    once more after re-attaching, because the unlock usually did land.
+    `collect` answers `unknown` for every field it could not read, so a dead
+    transport looks like a phone with nothing to say; a live phone always
+    answers at least one of the screen and the bouncer.
+    """
+    return state["screen"] == "unknown" and state["bouncer"] == "unknown"
+
+
+def _read_after_entry(adb: Adb, device: Device) -> dict[str, object]:
+    """Read the state, giving a restarted transport time to come back.
+
+    This phone's adbd restarts under an unlock and takes about a second to
+    answer again, so one immediate re-read would still see nothing and the
+    attempt would look spent. Re-attach, then read until the state answers or
+    the recovery window closes: `phone-unlock` is then allowed to report the
+    unlock that landed instead of typing a second PIN.
     """
     state = collect(adb, device)
-    if state["screen"] != "unknown" or state["bouncer"] != "unknown":
-        return state
-    if not adb.attached(device.serial) and ":" in device.serial:
-        adb.connect(device.serial)
-    return collect(adb, device)
+    deadline = time.monotonic() + TRANSPORT_RECOVERY
+    while _looks_dead(state) and time.monotonic() < deadline:
+        if not adb.attached(device.serial) and ":" in device.serial:
+            adb.connect(device.serial)
+        state = collect(adb, device)
+    return state
 
 
 def _log(verbose: bool, message: str) -> None:
@@ -279,12 +308,17 @@ def unlock(
             "typing the PIN once",
         )
         _dismiss_keyguard(adb, serial)
-        _enter_pin(adb, serial, pin)
+        typed = _enter_pin(adb, serial, pin)
         _wait_for_keyguard(adb, serial)
 
         # Always re-read the state after an entry: it both verifies the
         # unlock and catches a lockout before the next PIN is spent.
         state = _read_after_entry(adb, device)
+        if not typed and _looks_dead(state):
+            raise AdbError(
+                f"{serial}: the transport went away while the PIN was typed "
+                "and did not come back"
+            )
         _log(
             verbose,
             f"after attempt {used}: keyguard={state['keyguard']} "
