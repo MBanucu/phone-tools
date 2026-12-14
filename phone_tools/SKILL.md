@@ -98,14 +98,14 @@ shell on stdin and typed with `input text`; they never reach an adb argv, the
 | 4 | lockout timer active: the PIN was not typed |
 | 5 | no usable PIN: nothing was touched |
 
-Exit 3 is a verdict about **adb**, not about the phone. The same code returns
-it before a PIN is typed (device listing, selection) and after one was typed:
-`phone-unlock` sends the PIN, then runs an on-device verify script, and the adb
-call carrying that script can fail once the typing already landed. The run then
-prints no state and exits 3. So after an exit 3 from `phone-unlock` or
-`phone-prepare`, read `phone-state` before concluding the phone is still locked
-— and equally do not assume it was unlocked, since exit 3 without a PIN typed
-looks identical.
+Exit 3 is a verdict about **adb**, not about the phone. Mostly it comes before
+a PIN is typed: the device listing or the selection failed. After a PIN was
+typed it means the transport stayed gone. Typing the PIN can take adbd down —
+this phone restarts it mid-entry — so a failed verify poll is not a verdict:
+`phone-unlock` re-reads the state, re-attaches a TCP serial once with `adb
+connect` when the read shows the screen and bouncer both missing, and reports
+what the state says. Exit 3 there prints no state, so read `phone-state`
+before concluding the phone is still locked.
 
 ## JSON
 
