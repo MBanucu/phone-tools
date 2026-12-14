@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .adb import Adb
+from .adb import Adb, AdbError
 
 SETTING = "stay_on_while_plugged_in"
 MODES = ("usb", "ac", "wireless", "none")
