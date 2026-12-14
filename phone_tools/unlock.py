@@ -63,6 +63,11 @@ class Outcome:
 # deadline, whatever a single poll happens to cost. `now` falls back to whole
 # seconds on an image whose `date` has no `%N`.
 #
+# The field is cleared with eight backspaces before the digits go in, in one
+# `input` call. An entry whose transport died can leave part of the PIN in the
+# bouncer, and typing on top of that would spend a guess on a string nobody
+# typed; backspace on an empty field is a no-op, so the entry is idempotent.
+#
 # `read` consumes the PIN from stdin; the remote shell expands it, so the local
 # adb argv only contains this script. No `input text <pin>` argv exists on the
 # host, and the PIN is not part of the command string either.
@@ -84,6 +89,7 @@ while [ "$(now)" -lt "$deadline" ]; do
   bouncer && break
 done
 IFS= read -r p
+input keyevent 67 67 67 67 67 67 67 67
 input text "$p"
 """
 
@@ -205,6 +211,30 @@ def _enter_pin(adb: Adb, serial: str, pin: str) -> bool:
         return False
 
 
+def _attempt_entry(
+    adb: Adb, device: Device, pin: str, verbose: bool
+) -> tuple[dict[str, object], bool]:
+    """Dismiss, type, verify and read once, retrying an entry that never landed.
+
+    An entry whose transport died before the digits arrived did not type a
+    PIN, so when the read afterwards shows the keyguard still up, typing once
+    more costs nothing a counted attempt would not: a wrong PIN would have
+    left the keyguard up *with* the transport answering. The retry stays
+    inside the same attempt, and it happens at most once.
+    """
+    state: dict[str, object] = {}
+    typed = False
+    for entry in (1, 2):
+        _dismiss_keyguard(adb, device.serial)
+        typed = _enter_pin(adb, device.serial, pin)
+        _wait_for_keyguard(adb, device.serial)
+        state = _read_after_entry(adb, device)
+        if typed or _looks_dead(state) or state["keyguard"] == "dismissed":
+            break
+        _log(verbose, f"entry {entry} lost the transport; typing it once more")
+    return state, typed
+
+
 def _wait_for_keyguard(adb: Adb, serial: str) -> None:
     """Poll on the device; the state read afterwards is the real verdict.
 
@@ -307,13 +337,9 @@ def unlock(
             f"attempt {used}/{attempts}: raising the bouncer and "
             "typing the PIN once",
         )
-        _dismiss_keyguard(adb, serial)
-        typed = _enter_pin(adb, serial, pin)
-        _wait_for_keyguard(adb, serial)
-
-        # Always re-read the state after an entry: it both verifies the
+        # The state is always re-read after an entry: it both verifies the
         # unlock and catches a lockout before the next PIN is spent.
-        state = _read_after_entry(adb, device)
+        state, typed = _attempt_entry(adb, device, pin, verbose)
         if not typed and _looks_dead(state):
             raise AdbError(
                 f"{serial}: the transport went away while the PIN was typed "
