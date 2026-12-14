@@ -527,6 +527,24 @@ adb shell dumpsys user | grep -m1 'State:'   # RUNNING_LOCKED
 phone-unlock
 ```
 
+## As an agent skill
+
+The same instructions, written for an agent that has the five commands on
+`PATH`, are in `.agents/skills/phone-tools/SKILL.md`: the selection rule, the
+PIN sources, the exit-code table, the JSON keys and the traps that cost a run.
+Point the agent at the copy in this checkout so edits take effect immediately:
+
+```sh
+mkdir -p ~/.agents/skills
+ln -sfn ../../projects/phone-tools/.agents/skills/phone-tools ~/.agents/skills/phone-tools
+```
+
+Or install it from GitHub:
+
+```sh
+npx skills add MBanucu/phone-tools --skill phone-tools --yes
+```
+
 ## License
 
 phone-tools is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE) for
