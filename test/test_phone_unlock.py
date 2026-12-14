@@ -74,6 +74,31 @@ class UnlockFlowTests(PhoneStateCase):
         self.assertEqual(json.loads(result.stdout)["action"], "unlocked")
         self.assertEqual(len(self.pin_entries(result)), 1)
 
+    def test_a_pin_entry_that_loses_the_transport_still_reports_the_unlock(self) -> None:
+        # adbd restarts under the entry on this phone and the digits land
+        # before it does, so an entry that returns `device offline` must not
+        # end the run: the state read decides.
+        self.fixture("tcp_device").fixture("screen_off_locked")
+        self.pin(PIN)
+        self.write_fixture("pin_transport_fails", "")
+        result = self.run_unlock("--json", env=self.env(PHONE_PIN=PIN))
+        self.assertEqual(result.code, 0, result.stderr)
+        body = json.loads(result.stdout)
+        self.assertEqual(body["action"], "unlocked")
+        self.assertEqual(body["attempts"], 1)
+
+    def test_a_pin_entry_with_no_transport_left_still_exits_3(self) -> None:
+        # A USB serial cannot be reconnected by `adb connect`, so a transport
+        # that stays gone is exit 3 with no JSON, not a claim about the
+        # keyguard.
+        self.fixture("usb_tcp_same_phone").fixture("screen_off_locked")
+        self.pin(PIN)
+        self.write_fixture("pin_transport_fails", "")
+        result = self.run_unlock("--json", env=self.env(PHONE_PIN=PIN))
+        self.assertEqual(result.code, 3)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("did not come back", result.stderr)
+
     def test_a_failed_verify_is_not_a_verdict(self) -> None:
         # The verify round trip can fail after an entry that landed; the state
         # read afterwards is what decides, so the run must not stop there.
