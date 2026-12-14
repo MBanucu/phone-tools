@@ -132,21 +132,26 @@ class StateFieldTests(PhoneStateCase):
         ]
         self.assertEqual(len(systemui_calls), 2)
 
-    def test_the_systemui_dump_is_read_through_a_bounded_prefix(self) -> None:
-        # The dump is 2.4 MB on this phone and the markers sit in the first
-        # tens of kilobytes, so the read is capped on the device instead of
-        # sending the whole thing over adb for every state read.
+    def test_a_state_read_is_one_adb_call(self) -> None:
+        # A round trip costs about 60 ms here before any work starts, and a
+        # state read used to spend five of them. The dumps come back from one
+        # script, each announced by a marker line.
         result = self.run_state()
         self.assert_state(result, state())
-        systemui = [
-            call
-            for call in result.calls
-            if any("com.android.systemui" in arg for arg in call)
-        ]
-        self.assertEqual(len(systemui), 1)
-        # -s SERIAL shell SCRIPT: one round trip, capped on the device.
-        self.assertEqual(systemui[0][:3], ["-s", state()["serial"], "shell"])
-        self.assertIn("head -c 262144", systemui[0][3])
+        self.assertEqual(len(result.calls), 2)  # devices -l, then the script
+        script = result.calls[1][3]
+        for marker in ("display", "power", "systemui", "stay_on"):
+            self.assertIn(f"__phone_tools:{marker}__", script)
+
+    def test_the_systemui_dump_is_read_through_a_bounded_prefix(self) -> None:
+        # The dump is 2.4 MB on this phone and the markers sit in the first
+        # tens of kilobytes, so it is capped on the device instead of being
+        # sent whole for every state read.
+        result = self.run_state()
+        self.assert_state(result, state())
+        script = result.calls[1][3]
+        self.assertIn("head -c 262144", script)
+        self.assertNotIn("dumpsys display 2>/dev/null | head", script)
 
     def test_avd_systemui_keyguard_comes_from_the_policy_dump(self) -> None:
         # The API 35 AOSP SystemUI dump has mBouncerVisible but no
