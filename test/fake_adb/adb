@@ -33,6 +33,10 @@ test can drive a state change without a phone:
     lockout_systemui.txt copied to systemui.txt after a wrong PIN
     reject_first         the first PIN entry is treated as wrong
     verify_fails         the keyguard-verification round trip exits 1
+    transport_restart_after_pin
+                         the transport drops when the PIN is entered and only
+                         a later `adb connect` brings it back, the way this
+                         phone restarts adbd mid-unlock
     restore_fails        writing stay_on_while_plugged_in back fails, the way
                          a rollback does when the transport is already gone
     wake_noop            KEYCODE_WAKEUP leaves the panel off
@@ -199,6 +203,9 @@ def enter_pin(root: Path) -> None:
         count = 0
     count += 1
     write_text(counter, f"{count}\n")
+
+    if (root / "transport_restart_after_pin").exists():
+        (root / "tcp_offline").touch()
 
     correct_path = root / "correct_pin.txt"
     correct = correct_path.exists() and pin == read_text(correct_path).strip()

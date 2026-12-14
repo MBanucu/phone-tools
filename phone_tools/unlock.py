@@ -55,11 +55,10 @@ PIN_SCRIPT = 'IFS= read -r p\ninput text "$p"\n'
 # is asked first because it is tiny (about 3 KB here against 2.4 MB for the
 # SystemUI service dump) and carries the WindowManager
 # KeyguardServiceDelegate block; the SystemUI dump, whose mIsKeyguardShowing
-# some images (the API 35 AVD) do not print at all, is the fallback. Polling
-# the big dump ten times took adbd down on this phone (`adb: device offline`,
-# a new adbd pid afterwards), so the fallback reads a bounded prefix with
-# `head -c`: the markers sit in the first tens of kilobytes, and a poll loop
-# must not stream megabytes. The dump goes straight into grep. Round-tripping
+# some images (the API 35 AVD) do not print at all, is the fallback. The
+# fallback reads a bounded prefix with `head -c`: the markers sit in the first
+# tens of kilobytes, and ten polls have no business streaming tens of megabytes
+# over the loopback transport. The dump goes straight into grep. Round-tripping
 # it through a shell variable and `printf` execs /system/bin/printf with the
 # whole dump as one argument, which fails with "Argument list too long" on
 # this phone; grep -q also stops reading at the first match.
@@ -159,8 +158,32 @@ def _enter_pin(adb: Adb, serial: str, pin: str) -> None:
 
 
 def _wait_for_keyguard(adb: Adb, serial: str) -> None:
-    """Poll on the device; the state read afterwards is the real verdict."""
-    adb.shell_script(serial, VERIFY_SCRIPT)
+    """Poll on the device; the state read afterwards is the real verdict.
+
+    A poll that fails is not a verdict. This phone restarts adbd while the
+    PIN is entered, so the transport can be gone for a second after an entry
+    that worked; the caller re-reads the state and decides on that.
+    """
+    try:
+        adb.shell_script(serial, VERIFY_SCRIPT)
+    except AdbError:
+        pass
+
+
+def _read_after_entry(adb: Adb, device: Device) -> dict[str, object]:
+    """Read the state, re-attaching once if the transport restarted.
+
+    `collect` answers `unknown` for every field it could not read, so a
+    transport that went away looks like a phone with nothing to say. A read
+    where both the screen and the bouncer are missing is that signature: ask
+    once more after re-attaching, because the unlock usually did land.
+    """
+    state = collect(adb, device)
+    if state["screen"] != "unknown" or state["bouncer"] != "unknown":
+        return state
+    if not adb.attached(device.serial) and ":" in device.serial:
+        adb.connect(device.serial)
+    return collect(adb, device)
 
 
 def _log(verbose: bool, message: str) -> None:
@@ -199,7 +222,7 @@ def unlock(
     if state["screen"] != "on":
         _log(verbose, "panel is not on; sending KEYCODE_WAKEUP")
         woken = run_wake(adb, serial)
-        state = collect(adb, device)
+        state = _read_after_entry(adb, device)
         _log(verbose, f"woke={woken} screen={state['screen']}")
         if not woken:
             return Outcome(
@@ -230,7 +253,7 @@ def unlock(
 
         # Always re-read the state after an entry: it both verifies the
         # unlock and catches a lockout before the next PIN is spent.
-        state = collect(adb, device)
+        state = _read_after_entry(adb, device)
         _log(
             verbose,
             f"after attempt {used}: keyguard={state['keyguard']} "
