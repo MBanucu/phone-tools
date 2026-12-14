@@ -33,6 +33,8 @@ test can drive a state change without a phone:
     lockout_systemui.txt copied to systemui.txt after a wrong PIN
     reject_first         the first PIN entry is treated as wrong
     verify_fails         the keyguard-verification round trip exits 1
+    restore_fails        writing stay_on_while_plugged_in back fails, the way
+                         a rollback does when the transport is already gone
     wake_noop            KEYCODE_WAKEUP leaves the panel off
 
 The PIN arrives on stdin, never in argv, and is only compared; it is not
@@ -319,9 +321,13 @@ def main(argv: list[str]) -> int:
     if command[:4] == ("settings", "put", "global", "stay_on_while_plugged_in"):
         if len(command) != 5:
             die(f"unsupported settings put: {command}")
+        if (root / "restore_fails").exists():
+            die("device offline", 1)
         write_text(root / "stay_on.txt", command[4] + "\n")
         return 0
     if command == ("settings", "delete", "global", "stay_on_while_plugged_in"):
+        if (root / "restore_fails").exists():
+            die("device offline", 1)
         write_text(root / "stay_on.txt", "null\n")
         return 0
     if command == ("pm", "path", "android"):

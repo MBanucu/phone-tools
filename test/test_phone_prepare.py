@@ -226,6 +226,28 @@ class PrepareFlowTests(PhoneStateCase):
         )
         self.assertFalse((self.tmp / "stay_on.json").exists())
 
+    def test_a_failing_restore_is_reported_not_raised(self) -> None:
+        # The rollback can fail too: the transport that broke the verify round
+        # trip is the same one the write-back needs. 0.1.5 died there with
+        # `NameError: name 'AdbError' is not defined`, which left the flipped
+        # setting and the record behind instead of the one-line report.
+        self.locked_screen_off()
+        self.write_fixture("verify_fails", "")
+        self.write_fixture("restore_fails", "")
+        result = self.run_prepare("--json", env=self.env(PHONE_PIN=PIN))
+        self.assertEqual(result.code, 3)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("NameError", result.stderr)
+        self.assertIn(
+            "could not restore stay_on_while_plugged_in=7", result.stderr
+        )
+        # The write-back failed, so the applied value stays and the record is
+        # gone: a retry with a stale record would restore the wrong value.
+        self.assertEqual(
+            (self.fixtures / "stay_on.txt").read_text(encoding="utf-8"), "2\n"
+        )
+        self.assertFalse((self.tmp / "stay_on.json").exists())
+
 
 class PrepareContractTests(PhoneStateCase):
     def test_no_pin_option_and_no_pin_in_output(self) -> None:
