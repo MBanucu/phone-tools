@@ -48,6 +48,43 @@ class VerifyScriptTests(unittest.TestCase):
 
 
 class UnlockFlowTests(PhoneStateCase):
+    def test_a_failed_verify_is_not_a_verdict(self) -> None:
+        # The verify round trip can fail after an entry that landed; the state
+        # read afterwards is what decides, so the run must not stop there.
+        self.fixture("tcp_device").fixture("screen_off_locked")
+        self.pin(PIN)
+        self.write_fixture("verify_fails", "")
+        result = self.run_unlock("--json", env=self.env(PHONE_PIN=PIN))
+        self.assertEqual(result.code, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["action"], "unlocked")
+        self.assertEqual(len(self.pin_entries(result)), 1)
+
+    def test_a_transport_restart_after_the_pin_still_reports_the_unlock(self) -> None:
+        # This phone restarts adbd while the PIN is entered, so the transport
+        # is gone for a second after a working entry. 0.1.5 reported exit 3
+        # with no JSON for exactly that.
+        self.fixture("tcp_device").fixture("screen_off_locked")
+        self.pin(PIN)
+        self.write_fixture("transport_restart_after_pin", "")
+        result = self.run_unlock("--json", env=self.env(PHONE_PIN=PIN))
+        self.assertEqual(result.code, 0, result.stderr)
+        body = json.loads(result.stdout)
+        self.assertEqual(body["action"], "unlocked")
+        self.assertEqual(body["keyguard"], "dismissed")
+        self.assertEqual(body["attempts"], 1)
+        self.assertIn(["connect", "192.0.2.9:5555"], result.calls)
+
+    def test_a_usb_transport_cannot_be_reconnected_and_fails_fast(self) -> None:
+        # `adb connect` only helps a TCP serial. With the transport gone for
+        # good, the PIN cannot be typed at all, so exit 3 with no JSON is the
+        # honest answer rather than a claim about the keyguard.
+        self.fixture("usb_tcp_same_phone").fixture("screen_off_locked")
+        self.pin(PIN)
+        self.write_fixture("transport_restart_after_pin", "")
+        result = self.run_unlock("--json", env=self.env(PHONE_PIN=PIN))
+        self.assertEqual(result.code, 3)
+        self.assertEqual(result.stdout, "")
+
     def test_keyguard_dismissed_is_success_and_types_nothing(self) -> None:
         result = self.run_unlock("--json", env=self.env(PHONE_PIN=PIN))
         self.assertEqual(result.code, 0, result.stderr)

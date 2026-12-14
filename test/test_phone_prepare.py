@@ -212,30 +212,38 @@ class PrepareFlowTests(PhoneStateCase):
         )
         self.assertFalse((self.tmp / "stay_on.json").exists())
 
-    def test_a_transport_failure_after_stay_on_restores_it(self) -> None:
-        # The phone's SystemUI dump made the verify round trip fail *after*
-        # stay-on had been applied. That raised AdbError, which used to leave
-        # stay_on_while_plugged_in=usb behind and drop the record.
-        self.locked_screen_off()
-        self.write_fixture("verify_fails", "")
+    def test_a_transport_restart_after_the_pin_still_prepares(self) -> None:
+        # This phone restarts adbd while the PIN is entered. The restart heals
+        # itself here, so a run that set stay-on and unlocked must exit 0 and
+        # keep the record, not roll the setting back.
+        self.fixture("tcp_device").fixture("screen_off_locked")
+        self.pin(PIN)
+        self.write_fixture("stay_on.txt", "7\n")
+        self.write_fixture("transport_restart_after_pin", "")
         result = self.run_prepare("--json", env=self.env(PHONE_PIN=PIN))
-        self.assertEqual(result.code, 3)
-        self.assertIn("verify transport failed", result.stderr)
+        self.assertEqual(result.code, 0, result.stderr)
+        body = json.loads(result.stdout)
+        self.assertEqual(body["keyguard"], "dismissed")
         self.assertEqual(
-            (self.fixtures / "stay_on.txt").read_text(encoding="utf-8"), "7\n"
+            (self.fixtures / "stay_on.txt").read_text(encoding="utf-8"), "2\n"
         )
-        self.assertFalse((self.tmp / "stay_on.json").exists())
+        self.assertEqual(
+            json.loads((self.tmp / "stay_on.json").read_text(encoding="utf-8"))[
+                "previous"
+            ],
+            "7",
+        )
 
     def test_a_failing_restore_is_reported_not_raised(self) -> None:
-        # The rollback can fail too: the transport that broke the verify round
-        # trip is the same one the write-back needs. 0.1.5 died there with
-        # `NameError: name 'AdbError' is not defined`, which left the flipped
-        # setting and the record behind instead of the one-line report.
+        # The rollback can fail too. 0.1.5 died there with `NameError: name
+        # 'AdbError' is not defined`, which left the flipped setting and the
+        # record behind instead of the one-line report.
         self.locked_screen_off()
-        self.write_fixture("verify_fails", "")
         self.write_fixture("restore_fails", "")
-        result = self.run_prepare("--json", env=self.env(PHONE_PIN=PIN))
-        self.assertEqual(result.code, 3)
+        result = self.run_prepare(
+            "--json", "--attempts", "1", env=self.env(PHONE_PIN="000111")
+        )
+        self.assertEqual(result.code, 1)
         self.assertNotIn("Traceback", result.stderr)
         self.assertNotIn("NameError", result.stderr)
         self.assertIn(
