@@ -44,8 +44,8 @@ guesses.
 
 When a change needs a tag before a consumer can use it, do the whole release in
 the same piece of work: bump `phone_tools/VERSION`, make sure CI is green, tag
-`vX.Y.Z`, let `release.yml` publish, verify the published coordinate resolves,
-and record the result. Do not stop to ask. Green CI, one issue per PR,
+`vX.Y.Z`, let `release.yml` publish and open the GitHub release from the tag,
+verify the published coordinate resolves, and record the result. Do not stop to ask. Green CI, one issue per PR,
 Conventional Commits and no secret in the artifact are the gates that remain.
 
 ## Commits
