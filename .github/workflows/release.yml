@@ -149,3 +149,30 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  # A tag without a release is a tag nobody browses: 0.1.4 reached PyPI and had
+  # to have its GitHub release written by hand afterwards. Creating it here
+  # keeps the tag list and the release list in step. The notes are generated
+  # from the commits since the previous tag and can be edited afterwards; a
+  # re-run for a tag that already has a release changes nothing.
+  release:
+    name: create the GitHub release
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release unless it already exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG already exists; nothing to create"
+            exit 0
+          fi
+          gh release create "$TAG" \
+            --verify-tag \
+            --title "phone-tools ${TAG#v}" \
+            --generate-notes
