@@ -45,10 +45,41 @@ class Outcome:
     pin_source: str
     reason: str = ""
 
+# `wm dismiss-keyguard` raises the bouncer about half a second later on this
+# phone, so digits typed straight after it land on a lock screen that is not
+# listening and the attempt is spent. The script waits for the bouncer on the
+# device, bounded, before it consumes stdin: one adb round trip stays one round
+# trip, the host never sleeps, and a bouncer that never reports visible still
+# gets a typed PIN because the state read afterwards decides.
+#
+# There is no `sleep` and no poll count in the wait: the clock is the bound, so
+# the run ends as soon as the bouncer answers and never waits longer than the
+# deadline, whatever a single poll happens to cost. `now` falls back to whole
+# seconds on an image whose `date` has no `%N`.
+#
 # `read` consumes the PIN from stdin; the remote shell expands it, so the local
 # adb argv only contains this script. No `input text <pin>` argv exists on the
 # host, and the PIN is not part of the command string either.
-PIN_SCRIPT = 'IFS= read -r p\ninput text "$p"\n'
+PIN_SCRIPT = r"""
+bouncer() {
+  dumpsys activity service com.android.systemui 2>/dev/null |
+    head -c 262144 |
+    grep -Eq 'mBouncerVisible[[:space:]]*[:=][[:space:]]*true'
+}
+now() {
+  n=$(date +%s%N)
+  case "$n" in
+    *N*) echo $(( $(date +%s) * 1000 )) ;;
+    *) echo $(( n / 1000000 )) ;;
+  esac
+}
+deadline=$(( $(now) + 2000 ))
+while [ "$(now)" -lt "$deadline" ]; do
+  bouncer && break
+done
+IFS= read -r p
+input text "$p"
+"""
 
 # Runs on the phone so a slow keyguard dismissal costs no host sleeps. A dump
 # without the marker is not a dismissal: unknown stays locked. The policy dump

@@ -33,7 +33,10 @@ test can drive a state change without a phone:
     lockout_systemui.txt copied to systemui.txt after a wrong PIN
     reject_first         the first PIN entry is treated as wrong
     verify_fails         the keyguard-verification round trip exits 1
-    transport_restart_after_pin
+    bouncer_delayed      digits typed before the bouncer is up are lost:
+                         only a script that polls mBouncerVisible first is
+                         accepted, which is how the phone behaves
+transport_restart_after_pin
                          the transport drops when the PIN is entered and only
                          a later `adb connect` brings it back, the way this
                          phone restarts adbd mid-unlock
@@ -227,6 +230,13 @@ def enter_pin(root: Path) -> None:
     set_delegate_showing(root, True)
 
 
+def waits_for_bouncer(script: str) -> bool:
+    """True when the script polls for the bouncer before it types anything."""
+    wait_at = script.find("mBouncerVisible")
+    type_at = script.find("input text")
+    return wait_at != -1 and wait_at < type_at
+
+
 def keyguard_dismissed(root: Path) -> bool:
     values = {value.lower() for value in KEYGUARD.findall(read_text(root / "systemui.txt"))}
     if values:
@@ -350,6 +360,9 @@ def main(argv: list[str]) -> int:
             print("ON" if on else "OFF")
             return 0
         if "input text" in script:
+            if (root / "bouncer_delayed").exists() and not waits_for_bouncer(script):
+                # The bouncer was not up yet: the digits land nowhere.
+                return 0
             enter_pin(root)
             return 0
         if "mIsKeyguardShowing" in script:
