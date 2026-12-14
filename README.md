@@ -545,6 +545,13 @@ Or install it from GitHub:
 npx skills add MBanucu/phone-tools --skill phone-tools --yes
 ```
 
+The same file ships inside the package, so an agent that only has the wheel
+can still read it:
+
+```sh
+python -c 'import pathlib, phone_tools; print(pathlib.Path(phone_tools.__file__).parent / "SKILL.md")'
+```
+
 ## License
 
 phone-tools is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE) for
