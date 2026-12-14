@@ -27,8 +27,13 @@ packages = ["phone_tools"]
 # The VERSION file ships inside the package so the installed console scripts
 # and the checkout both read the same value. pyproject.toml, the flake and the
 # release workflow read that one file; none of them repeats the number.
+#
+# SKILL.md ships for the same reason: it is the contract an agent reads, and an
+# agent that pip-installed the package has no checkout to find it in. The
+# tracked copy lives here and .agents/skills/phone-tools/SKILL.md is a symlink,
+# so there is one file and no second copy to drift.
 [tool.setuptools.package-data]
-phone_tools = ["VERSION"]
+phone_tools = ["VERSION", "SKILL.md"]
 
 [tool.setuptools.dynamic]
 version = {file = "phone_tools/VERSION"}
