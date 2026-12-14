@@ -17,8 +17,8 @@ phone-prepare    # wake + stay-on + unlock: the preflight a suite calls
 phone-reboot     # reboot, wait for boot + package manager, then optionally unlock
 ```
 
-Installed here with `pip install phone-tools` (0.1.4) from PyPI; anywhere else
-the same, or `nix run github:MBanucu/phone-tools`. Check with
+Installed here with `pip install phone-tools` from PyPI; anywhere else the
+same, or `nix run github:MBanucu/phone-tools`. Check with
 `phone-state --version`.
 
 ## The one call a suite makes
@@ -43,7 +43,11 @@ untouched if the previous step failed:
 
 Every failure after step 2 writes the recorded value back, so a failed prepare
 does not leave stay-on flipped. `phone-prepare --restore` puts it back later
-(also with `--json`, printing `{serial,restored,stay_on}`).
+(also with `--json`, printing `{serial,restored,stay_on}`). The raw value is
+written back verbatim, but `stay_on` in that JSON is the *parsed* label, so a
+correct restore of a mask this build cannot name reports `"unknown"` — for
+example `{"restored":true,"stay_on":"unknown"}`. Gate on `restored`, then
+read `settings get global stay_on_while_plugged_in` if the raw value matters.
 
 `--stay-on none` leaves the setting alone; `usb` / `ac` / `wireless` set the
 matching mask bit.
@@ -94,6 +98,15 @@ shell on stdin and typed with `input text`; they never reach an adb argv, the
 | 4 | lockout timer active: the PIN was not typed |
 | 5 | no usable PIN: nothing was touched |
 
+Exit 3 is a verdict about **adb**, not about the phone. The same code returns
+it before a PIN is typed (device listing, selection) and after one was typed:
+`phone-unlock` sends the PIN, then runs an on-device verify script, and the adb
+call carrying that script can fail once the typing already landed. The run then
+prints no state and exits 3. So after an exit 3 from `phone-unlock` or
+`phone-prepare`, read `phone-state` before concluding the phone is still locked
+— and equally do not assume it was unlocked, since exit 3 without a PIN typed
+looks identical.
+
 ## JSON
 
 `phone-state` always prints JSON (there is no `--json` flag); the others print
@@ -118,7 +131,10 @@ Values worth knowing:
 - `lockout` — `none`/`timer`/`unknown`. `timer` means further PIN attempts are
   being spent against a countdown; stop.
 - `stay_on` — `none`, `usb`, `ac`, `wireless`, or a `|` join of them; `unknown`
-  when the mask has bits outside 1-7 or the read failed.
+  when the mask has bits outside 1-7 or the read failed. Bit 8 (dock) is
+  outside that range, so a phone set to stay on across AC, USB, wireless and
+  dock reports `15` and this field is **permanently** `unknown` there — a
+  retry will not change it. Read the setting directly instead.
 
 ## Recipes
 
@@ -157,7 +173,7 @@ phone-prepare --restore
 | exit 2 `refusing to reboot without --yes` | non-interactive stdin in a script/CI | add `--yes` |
 | exit 2 `the recorded value belongs to <serial>` | record written over USB, restore attempted over TCP | run `phone-prepare` again on the current serial, or delete the record |
 | exit 2 `cannot write the stay-on record` | state dir not writable | point `$PHONE_TOOLS_STATE` at a writable file |
-| `stay_on: unknown` | mask has bits outside 1-7, or the read failed | read it yourself; do not assume a mode |
+| `stay_on: unknown` | mask has bits outside 1-7 (dock is bit 8), or the read failed | read the setting yourself; do not assume a mode, and do not retry — on this phone it never parses |
 | `screen` or `keyguard` `unknown` | a dump was truncated on a busy phone | rerun once; treat a repeat as not prepared |
 | exit 1 from prepare | wake or unlock did not reach the goal | read the JSON/stderr; retrying blindly spends PIN attempts |
 
