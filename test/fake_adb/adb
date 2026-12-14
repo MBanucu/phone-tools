@@ -7,7 +7,9 @@ FAKE_ADB_DIR at a directory containing:
     devices.txt            the literal output of `adb devices -l`
     display.txt            `dumpsys display`
     power.txt              `dumpsys power`
-    systemui.txt           `dumpsys activity service com.android.systemui`
+    systemui.txt           `dumpsys activity service com.android.systemui`, whole
+                           or in the `... | head -c N` script the product uses,
+                           which truncates this file the way the device would
     window_policy.txt      `dumpsys window policy`
     stay_on.txt            `settings get global stay_on_while_plugged_in`
     boot_completed.txt     `getprop sys.boot_completed`
@@ -109,6 +111,15 @@ def read_text(path: Path) -> str:
 
 def write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
+
+
+HEAD_CAP = re.compile(r"head -c (\d+)")
+
+
+def head_cap(script: str) -> int | None:
+    """The `head -c N` in a script, so a bounded read can be modelled."""
+    match = HEAD_CAP.search(script)
+    return int(match.group(1)) if match else None
 
 
 def serials(devices_text: str) -> set[str]:
@@ -364,6 +375,11 @@ def main(argv: list[str]) -> int:
                 # The bouncer was not up yet: the digits land nowhere.
                 return 0
             enter_pin(root)
+            return 0
+        if "dumpsys activity service com.android.systemui" in script:
+            text = read_text(root / "systemui.txt")
+            cap = head_cap(script)
+            sys.stdout.write(text if cap is None else text[:cap])
             return 0
         if "mIsKeyguardShowing" in script:
             if (root / "verify_fails").exists():

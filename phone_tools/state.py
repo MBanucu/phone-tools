@@ -187,10 +187,28 @@ def resolve_pin_source(
     return None
 
 
+# The SystemUI service dump is several megabytes on some phones (2.4 MB here)
+# and the whole of it buys nothing: mBouncerVisible sits within the first
+# kilobytes and mIsKeyguardShowing within the first tens. Reading it through
+# `head -c` closes the pipe on the device, so the megabytes are never sent over
+# adb; every state read used to pay for them.
+SYSTEMUI_PREFIX = 262144
+SYSTEMUI_SCRIPT = (
+    "dumpsys activity service com.android.systemui 2>/dev/null"
+    f" | head -c {SYSTEMUI_PREFIX}"
+)
+
+
+def _systemui(adb: Adb, serial: str) -> str:
+    """The SystemUI dump's bounded prefix, or "" when the transport failed."""
+    try:
+        return adb.shell_script(serial, SYSTEMUI_SCRIPT)
+    except AdbError:
+        return ""
+
+
 def _read_with_retry(
-    adb: Adb,
-    serial: str,
-    argv: tuple[str, ...],
+    read: Callable[[], str],
     complete: Callable[[str], bool],
 ) -> str:
     """Read one dump, retrying once when the expected marker is absent.
@@ -198,9 +216,9 @@ def _read_with_retry(
     A busy phone can close the pipe mid-dump. A second read costs one round
     trip; a third would only delay the honest `unknown`.
     """
-    text = adb.shell(serial, *argv)
+    text = read()
     if not complete(text):
-        text = adb.shell(serial, *argv)
+        text = read()
     return text
 
 
@@ -209,15 +227,15 @@ def collect(
 ) -> dict[str, object]:
     serial = device.serial
     display = _read_with_retry(
-        adb, serial, ("dumpsys", "display"), lambda text: bool(_DISPLAY_RE.search(text))
+        lambda: adb.shell(serial, "dumpsys", "display"),
+        lambda text: bool(_DISPLAY_RE.search(text)),
     )
     power = _read_with_retry(
-        adb, serial, ("dumpsys", "power"), lambda text: bool(_POWER_RE.search(text))
+        lambda: adb.shell(serial, "dumpsys", "power"),
+        lambda text: bool(_POWER_RE.search(text)),
     )
     systemui = _read_with_retry(
-        adb,
-        serial,
-        ("dumpsys", "activity", "service", "com.android.systemui"),
+        lambda: _systemui(adb, serial),
         lambda text: bool(_BOUNCER_RE.search(text)),
     )
     stay_on = adb.shell(serial, "settings", "get", "global", "stay_on_while_plugged_in")
@@ -229,9 +247,7 @@ def collect(
         # adb failure: a state read that got this far still reports unknown.
         try:
             policy = _read_with_retry(
-                adb,
-                serial,
-                ("dumpsys", "window", "policy"),
+                lambda: adb.shell(serial, "dumpsys", "window", "policy"),
                 lambda text: "KeyguardServiceDelegate" in text,
             )
         except AdbError:
