@@ -40,6 +40,12 @@ test can drive a state change without a phone:
                          accepted, which is how the phone behaves
     pin_transport_fails  the PIN entry exits 1 after the digits landed, the
                          way adbd restarting under the entry looks
+    pin_failures.txt     N entries exit 1 *before* the digits land, so the
+                         bouncer never sees them
+    field.txt            the digits the bouncer is holding. An entry that
+                         clears the field first (`input keyevent 67`) is
+                         evaluated on its own digits only; one that does not
+                         appends to what is left there
     transport_restart_after_pin
                          the transport drops when the PIN is entered and only
                          a later `adb connect` brings it back, the way this
@@ -217,6 +223,17 @@ def dismiss_keyguard(root: Path) -> None:
         set_delegate_showing(root, True)
 
 
+def pin_failures(root: Path) -> int:
+    """How many entries still lose the transport before the digits land."""
+    path = root / "pin_failures.txt"
+    if not path.exists():
+        return 0
+    try:
+        return int(read_text(path).strip() or "0")
+    except ValueError:
+        return 0
+
+
 def enter_pin(root: Path) -> None:
     pin = sys.stdin.read().strip()
     counter = root / "pin_attempts.txt"
@@ -230,12 +247,19 @@ def enter_pin(root: Path) -> None:
     if (root / "transport_restart_after_pin").exists():
         (root / "tcp_offline").touch()
 
+    # The bouncer evaluates what the field holds, not what was just typed.
+    field_path = root / "field.txt"
+    previous = read_text(field_path).strip() if field_path.exists() else ""
+    field = previous + pin
+    write_text(field_path, field)
+
     correct_path = root / "correct_pin.txt"
-    correct = correct_path.exists() and pin == read_text(correct_path).strip()
+    correct = correct_path.exists() and field == read_text(correct_path).strip()
     if (root / "reject_first").exists() and count == 1:
         correct = False
 
     if correct:
+        write_text(field_path, "")
         path = root / "systemui.txt"
         text = read_text(path)
         text = set_bool(text, KEYGUARD, False)
@@ -383,6 +407,14 @@ def main(argv: list[str]) -> int:
             if (root / "bouncer_delayed").exists() and not waits_for_bouncer(script):
                 # The bouncer was not up yet: the digits land nowhere.
                 return 0
+            if "input keyevent 67" in script:
+                write_text(root / "field.txt", "")
+            remaining = pin_failures(root)
+            if remaining:
+                # The transport died before a digit arrived.
+                write_text(root / "pin_failures.txt", f"{remaining - 1}\n")
+                (root / "tcp_offline").touch()
+                die("device offline", 1)
             enter_pin(root)
             if (root / "pin_transport_fails").exists():
                 # The digits landed, then the transport went away under them.

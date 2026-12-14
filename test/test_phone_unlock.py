@@ -87,6 +87,42 @@ class UnlockFlowTests(PhoneStateCase):
         self.assertEqual(body["action"], "unlocked")
         self.assertEqual(body["attempts"], 1)
 
+    def test_a_stray_digit_does_not_corrupt_the_next_entry(self) -> None:
+        # An entry that dies mid-typing can leave part of the PIN in the
+        # bouncer. Typing on top of that spends a guess on a string nobody
+        # typed, so the entry clears the field first.
+        self.fixture("tcp_device").fixture("screen_off_locked")
+        self.pin(PIN)
+        self.write_fixture("field.txt", "12")
+        result = self.run_unlock("--json", env=self.env(PHONE_PIN=PIN))
+        self.assertEqual(result.code, 0, result.stderr)
+        body = json.loads(result.stdout)
+        self.assertEqual(body["action"], "unlocked")
+        self.assertEqual(body["attempts"], 1)
+
+    def test_an_entry_that_never_landed_does_not_spend_an_attempt(self) -> None:
+        # The digits never reached the field, so the attempt was not used: one
+        # more entry inside the same attempt must unlock, not a second PIN.
+        self.fixture("tcp_device").fixture("screen_off_locked")
+        self.pin(PIN)
+        self.write_fixture("pin_failures.txt", "1\n")
+        result = self.run_unlock("--json", env=self.env(PHONE_PIN=PIN))
+        self.assertEqual(result.code, 0, result.stderr)
+        body = json.loads(result.stdout)
+        self.assertEqual(body["action"], "unlocked")
+        self.assertEqual(body["attempts"], 1)
+
+    def test_entries_that_never_land_still_end_locked_not_3(self) -> None:
+        # Every entry loses its digits but the phone keeps answering, so adb
+        # worked and the phone did not: exit 1, not a claim about the transport.
+        self.fixture("tcp_device").fixture("screen_off_locked")
+        self.pin(PIN)
+        self.write_fixture("pin_failures.txt", "9\n")
+        result = self.run_unlock("--json", env=self.env(PHONE_PIN=PIN))
+        self.assertEqual(result.code, 1)
+        self.assertEqual(json.loads(result.stdout)["action"], "locked")
+        self.assertEqual(len(self.pin_entries(result)), 4)  # 2 attempts, 2 entries
+
     def test_a_pin_entry_with_no_transport_left_still_exits_3(self) -> None:
         # A USB serial cannot be reconnected by `adb connect`, so a transport
         # that stays gone is exit 3 with no JSON, not a claim about the
