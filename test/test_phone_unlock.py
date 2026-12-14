@@ -13,7 +13,7 @@ import subprocess
 import unittest
 
 from phone_tools import __version__
-from phone_tools.unlock import VERIFY_SCRIPT, build_parser
+from phone_tools.unlock import PIN_SCRIPT, VERIFY_SCRIPT, build_parser
 from test.harness import ROOT, PhoneStateCase
 
 PIN = "918273"
@@ -46,8 +46,34 @@ class VerifyScriptTests(unittest.TestCase):
         self.assertEqual(len(dumps), 1)
         self.assertIn("head -c", " ".join(lines[dumps[0] + 1 : dumps[0] + 3]))
 
+    def test_the_pin_script_waits_for_the_bouncer(self) -> None:
+        # `wm dismiss-keyguard` raises the bouncer about 0.5 s later here, and
+        # digits typed before that are lost with the attempt.
+        self.assertLess(
+            PIN_SCRIPT.index("mBouncerVisible"), PIN_SCRIPT.index("input text")
+        )
+        self.assertIn("head -c", PIN_SCRIPT)
+        # The clock is the bound, not a poll count: the wait ends as soon as
+        # the bouncer answers and never runs past the deadline.
+        self.assertIn("deadline", PIN_SCRIPT)
+        self.assertIn("2000", PIN_SCRIPT)
+        self.assertNotIn("sleep", PIN_SCRIPT)
+        self.assertNotIn("for i in", PIN_SCRIPT)
+
 
 class UnlockFlowTests(PhoneStateCase):
+    def test_the_pin_is_not_typed_before_the_bouncer_is_up(self) -> None:
+        # The fake drops a PIN typed without waiting for the bouncer, which is
+        # what the phone does: without the wait the attempt is spent on a lock
+        # screen that is still animating in.
+        self.fixture("tcp_device").fixture("screen_off_locked")
+        self.pin(PIN)
+        self.write_fixture("bouncer_delayed", "")
+        result = self.run_unlock("--json", env=self.env(PHONE_PIN=PIN))
+        self.assertEqual(result.code, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["action"], "unlocked")
+        self.assertEqual(len(self.pin_entries(result)), 1)
+
     def test_a_failed_verify_is_not_a_verdict(self) -> None:
         # The verify round trip can fail after an entry that landed; the state
         # read afterwards is what decides, so the run must not stop there.
