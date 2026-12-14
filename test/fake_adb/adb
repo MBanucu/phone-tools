@@ -62,6 +62,13 @@ import shutil
 import sys
 from pathlib import Path
 
+SECTION_FIXTURES = {
+    "display": "display.txt",
+    "power": "power.txt",
+    "systemui": "systemui.txt",
+    "stay_on": "stay_on.txt",
+}
+
 FIXTURES = {
     ("dumpsys", "display"): "display.txt",
     ("dumpsys", "power"): "power.txt",
@@ -375,6 +382,20 @@ def main(argv: list[str]) -> int:
                 # The bouncer was not up yet: the digits land nowhere.
                 return 0
             enter_pin(root)
+            return 0
+        if "__phone_tools:" in script:
+            # The product's state script: every dump in one call, announced by
+            # a marker line, with the SystemUI dump capped the way `head -c`
+            # caps it on the device.
+            cap = head_cap(script)
+            out: list[str] = []
+            for marker, name in SECTION_FIXTURES.items():
+                out.append(f"__phone_tools:{marker}__\n")
+                text = read_text(root / name)
+                if marker == "systemui" and cap is not None:
+                    text = text[:cap]
+                out.append(text if text.endswith("\n") else text + "\n")
+            sys.stdout.write("".join(out))
             return 0
         if "dumpsys activity service com.android.systemui" in script:
             text = read_text(root / "systemui.txt")

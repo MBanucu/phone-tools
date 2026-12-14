@@ -191,20 +191,57 @@ def resolve_pin_source(
 # and the whole of it buys nothing: mBouncerVisible sits within the first
 # kilobytes and mIsKeyguardShowing within the first tens. Reading it through
 # `head -c` closes the pipe on the device, so the megabytes are never sent over
-# adb; every state read used to pay for them.
+# adb.
 SYSTEMUI_PREFIX = 262144
-SYSTEMUI_SCRIPT = (
-    "dumpsys activity service com.android.systemui 2>/dev/null"
-    f" | head -c {SYSTEMUI_PREFIX}"
+
+# The four reads a state needs are one adb call, not four: a round trip costs
+# about 60 ms on this phone before any work starts, and a run of `phone-unlock`
+# collected three times. Each dump is announced by a marker line the splitter
+# below recognises, so a section that never arrived reads as `unknown` instead
+# of shifting the others.
+SECTION_MARKERS = ("display", "power", "systemui", "stay_on")
+SECTION_RE = re.compile(r"^__phone_tools:([a-z_]+)__$", re.M)
+STATE_SCRIPT = "\n".join(
+    (
+        "echo '__phone_tools:display__'",
+        "dumpsys display",
+        "echo '__phone_tools:power__'",
+        "dumpsys power",
+        "echo '__phone_tools:systemui__'",
+        "dumpsys activity service com.android.systemui 2>/dev/null"
+        f" | head -c {SYSTEMUI_PREFIX}",
+        "echo '__phone_tools:stay_on__'",
+        "settings get global stay_on_while_plugged_in",
+    )
 )
 
 
-def _systemui(adb: Adb, serial: str) -> str:
-    """The SystemUI dump's bounded prefix, or "" when the transport failed."""
+def _sections(text: str) -> dict[str, str]:
+    """Split the state script's output into its marked sections."""
+    sections: dict[str, str] = {}
+    matches = list(SECTION_RE.finditer(text))
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        sections[match.group(1)] = text[match.end() : end]
+    return sections
+
+
+def _state_text(adb: Adb, serial: str) -> str:
+    """One adb call carrying every dump a state read needs."""
     try:
-        return adb.shell_script(serial, SYSTEMUI_SCRIPT)
+        return adb.shell_script(serial, STATE_SCRIPT)
     except AdbError:
         return ""
+
+
+def _state_complete(text: str) -> bool:
+    """True when the call brought back the markers the state can be read from."""
+    sections = _sections(text)
+    return (
+        bool(_DISPLAY_RE.search(sections.get("display", "")))
+        and bool(_POWER_RE.search(sections.get("power", "")))
+        and bool(_BOUNCER_RE.search(sections.get("systemui", "")))
+    )
 
 
 def _read_with_retry(
@@ -226,19 +263,12 @@ def collect(
     adb: Adb, device: Device, env: Mapping[str, str] | None = None
 ) -> dict[str, object]:
     serial = device.serial
-    display = _read_with_retry(
-        lambda: adb.shell(serial, "dumpsys", "display"),
-        lambda text: bool(_DISPLAY_RE.search(text)),
-    )
-    power = _read_with_retry(
-        lambda: adb.shell(serial, "dumpsys", "power"),
-        lambda text: bool(_POWER_RE.search(text)),
-    )
-    systemui = _read_with_retry(
-        lambda: _systemui(adb, serial),
-        lambda text: bool(_BOUNCER_RE.search(text)),
-    )
-    stay_on = adb.shell(serial, "settings", "get", "global", "stay_on_while_plugged_in")
+    text = _read_with_retry(lambda: _state_text(adb, serial), _state_complete)
+    sections = _sections(text)
+    display = sections.get("display", "")
+    power = sections.get("power", "")
+    systemui = sections.get("systemui", "")
+    stay_on = sections.get("stay_on", "")
 
     lock_screen = parse_systemui(systemui)
     keyguard = lock_screen["keyguard"]
